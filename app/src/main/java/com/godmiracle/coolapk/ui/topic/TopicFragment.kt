@@ -123,7 +123,7 @@ class TopicFragment : BasePagerFragment(), IOnSearchMenuClickContainer {
     }
 
     private fun updateSortBarVisibility(position: Int) {
-        val visible = tabList.getOrNull(position) == "讨论"
+        val visible = tabList.getOrNull(position)?.let(TopicReadingSelection::isDiscussion) == true
         binding.extraBar.isVisible = visible
         if (visible) {
             updatingSortSelection = true
@@ -131,6 +131,9 @@ class TopicFragment : BasePagerFragment(), IOnSearchMenuClickContainer {
             updatingSortSelection = false
         }
     }
+
+    // 子页第一次恢复时同步父页当前选择，避免 ViewPager 延迟创建时漏掉排序。
+    internal fun currentDiscussionSort(): TopicSort = viewModel.discussionSort
 
     private fun sortForButton(buttonId: Int): TopicSort = when (buttonId) {
         R.id.topicSortLatest -> TopicSort.LATEST
@@ -180,6 +183,7 @@ class TopicFragment : BasePagerFragment(), IOnSearchMenuClickContainer {
         TopicContentFragment.newInstance(
             viewModel.topicList?.getOrNull(position)?.url.orEmpty(),
             viewModel.topicList?.getOrNull(position)?.title.orEmpty(),
+            viewModel.discussionSort,
         )
 
     override fun initTabList() {

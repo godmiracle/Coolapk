@@ -62,4 +62,10 @@ class TopicSortUrlTest {
         assertFalse(sorted.contains("%26listType%3Dlastupdate_desc"))
         assertFalse(sorted.contains("&listType=dateline_desc"))
     }
+    @Test
+    fun `initial latest with latest already present stays unchanged`() {
+        val latestUrl = encodedDiscussionUrl.replace("lastupdate_desc", "dateline_desc")
+        assertEquals(latestUrl, TopicSortUrl.forSort(latestUrl, TopicSort.LATEST))
+        assertEquals(discussionUrl, TopicSortUrl.forSort(discussionUrl, TopicSort.DEFAULT))
+    }
 }

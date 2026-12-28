@@ -43,6 +43,30 @@
             android:title="@string/settings_pure_black_dark_theme" />
     </PreferenceCategory>
 
+    <PreferenceCategory android:title="@string/reading_preferences">
+        <rikka.preference.SimpleMenuPreference
+            android:defaultValue="LATEST"
+            android:entries="@array/reply_sort_labels"
+            android:entryValues="@array/reply_sort_values"
+            android:key="defaultReplySort"
+            android:summary="%s"
+            android:title="@string/default_reply_sort" />
+        <rikka.preference.SimpleMenuPreference
+            android:defaultValue="LATEST"
+            android:entries="@array/discussion_sort_labels"
+            android:entryValues="@array/discussion_sort_values"
+            android:key="defaultProductSort"
+            android:summary="%s"
+            android:title="@string/default_product_sort" />
+        <rikka.preference.SimpleMenuPreference
+            android:defaultValue="LATEST"
+            android:entries="@array/discussion_sort_labels"
+            android:entryValues="@array/discussion_sort_values"
+            android:key="defaultTopicSort"
+            android:summary="%s"
+            android:title="@string/default_topic_sort" />
+    </PreferenceCategory>
+
     <PreferenceCategory android:title="@string/display">
         <Preference
             android:icon="@drawable/ic_block"

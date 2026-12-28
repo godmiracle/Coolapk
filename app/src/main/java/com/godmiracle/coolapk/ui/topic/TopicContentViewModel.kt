@@ -17,59 +17,14 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
-
-internal object TopicSortUrl {
-    private val listTypePattern = Regex("([?&])listType=[^&]*")
-    private val nestedUrlMarker = Regex("(?i)([?&])url=")
-    private val encodedListTypePattern =
-        Regex("(?i)(%26|%3F)listType%3D[^%]*(?=%26|$)")
-
-    fun forSort(url: String, sort: TopicSort): String {
-        val listType = sort.listType ?: return url
-        forEncodedNestedUrl(url, listType)?.let { return it }
-
-        return forRawUrl(url, listType)
-    }
-
-    private fun forEncodedNestedUrl(url: String, listType: String): String? {
-        val marker = nestedUrlMarker.find(url) ?: return null
-        val valueStart = marker.range.last + 1
-        val valueEnd = url.indexOf('&', valueStart).let { if (it == -1) url.length else it }
-        val encodedValue = url.substring(valueStart, valueEnd)
-        if (!encodedValue.contains("%2F", ignoreCase = true)
-            && !encodedValue.contains("%3F", ignoreCase = true)
-            && !encodedValue.contains("%26", ignoreCase = true)
-        )
-            return null
-
-        val replacedValue = encodedListTypePattern.replace(encodedValue) {
-            "${it.groupValues[1]}listType%3D$listType"
-        }
-        val sortedValue = if (replacedValue == encodedValue)
-            "$encodedValue%26listType%3D$listType"
-        else
-            replacedValue
-        return url.replaceRange(valueStart, valueEnd, sortedValue)
-    }
-
-    private fun forRawUrl(url: String, listType: String): String {
-        val baseUrl = url
-        if (listTypePattern.containsMatchIn(baseUrl))
-            return baseUrl.replace(listTypePattern, "\$1listType=$listType")
-        val separator = when {
-            baseUrl.endsWith('?') || baseUrl.endsWith('&') -> ""
-            baseUrl.contains('?') -> "&"
-            else -> "?"
-        }
-        return "$baseUrl${separator}listType=$listType"
-    }
-}
 
 class TopicContentViewModel @AssistedInject constructor(
     @Assisted("url") var url: String,
     @Assisted("title") var title: String,
+    @Assisted("initialSort") initialSort: TopicSort,
     blackListRepo: BlackListRepo,
     historyRepo: HistoryFavoriteRepo,
     networkRepo: NetworkRepo
@@ -80,89 +35,94 @@ class TopicContentViewModel @AssistedInject constructor(
         fun create(
             @Assisted("url") url: String,
             @Assisted("title") title: String,
+            @Assisted("initialSort") initialSort: TopicSort,
         ): TopicContentViewModel
     }
 
     @Suppress("UNCHECKED_CAST")
     companion object {
-        fun provideFactory(assistedFactory: Factory, url: String, title: String)
+        fun provideFactory(assistedFactory: Factory, url: String, title: String, initialSort: TopicSort)
                 : ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return assistedFactory.create(url, title) as T
+                return assistedFactory.create(url, title, initialSort) as T
             }
         }
     }
 
+    private var fetchGeneration = 0L
+
     override fun fetchData() {
+        val generation = ++fetchGeneration
         fetchJob?.cancel()
-        fetchJob = viewModelScope.launch(Dispatchers.IO) {
-            networkRepo.getDataList(url, title, "", lastItem, page)
-                .onStart {
-                    if (isLoadMore) {
-                        if (listSize <= 0)
-                            loadingState.postValue(LoadingState.Loading)
-                        else
-                            footerState.postValue(FooterState.Loading)
-                    }
-                }
-                .collect { result ->
-                    val dataListList = dataList.value?.toMutableList() ?: ArrayList()
-                    val data = result.getOrNull()
-                    if (data != null) {
-                        if (!data.message.isNullOrEmpty()) {
-                            if (listSize <= 0)
-                                loadingState.postValue(LoadingState.LoadingError(data.message))
-                            else
-                                footerState.postValue(FooterState.LoadingError(data.message))
-                            return@collect
-                        } else if (!data.data.isNullOrEmpty()) {
-                            lastItem = data.data.last().id
-                            if (isRefreshing)
-                                dataListList.clear()
-                            if (isRefreshing || isLoadMore) {
-                                data.data.forEach {
-                                    if (it.entityType in listOf("feed", "topic", "product", "user"))
-                                        if (!blackListRepo.checkUid(it.userInfo?.uid.toString())
-                                            && !blackListRepo.checkTopic(
-                                                it.tags + it.ttitle + it.relationRows?.getOrNull(0)?.title
-                                            )
-                                        )
-                                            dataListList.add(it)
+        val requestedUrl = url
+        val requestedPage = page
+        val requestedLast = lastItem
+        val refreshing = isRefreshing
+        val loadingMore = isLoadMore
+        val initial = listSize <= 0
+        val previous = if (refreshing) emptyList() else dataList.value.orEmpty()
+        fetchJob = viewModelScope.launch {
+            try {
+                if (loadingMore) footerState.value = FooterState.Loading
+                networkRepo.getDataList(requestedUrl, title, "", requestedLast, requestedPage)
+                    .collect { result ->
+                        if (generation != fetchGeneration) return@collect
+                        val data = result.getOrNull()
+                        val rows = data?.data
+                        if (data == null) {
+                            isEnd = true
+                            if (initial) loadingState.value = LoadingState.LoadingFailed(LOADING_FAILED)
+                            else footerState.value = FooterState.LoadingError(LOADING_FAILED)
+                        } else if (!data.message.isNullOrEmpty()) {
+                            if (initial) loadingState.value = LoadingState.LoadingError(data.message)
+                            else footerState.value = FooterState.LoadingError(data.message)
+                        } else if (!rows.isNullOrEmpty()) {
+                            val additions = withContext(Dispatchers.IO) {
+                                if (!refreshing && !loadingMore) emptyList()
+                                else rows.filter {
+                                    it.entityType in listOf("feed", "topic", "product", "user") &&
+                                        !blackListRepo.checkUid(it.userInfo?.uid.toString()) &&
+                                        !blackListRepo.checkTopic(it.tags + it.ttitle + it.relationRows?.getOrNull(0)?.title)
                                 }
                             }
-                            page++
-                            if (listSize <= 0) {
-                                loadingState.postValue(LoadingState.LoadingDone)
-                            } else
-                                footerState.postValue(FooterState.LoadingDone)
-                            dataList.postValue(dataListList)
-                        } else if (data.data?.isEmpty() == true) {
-                            isEnd = true
-                            if (listSize <= 0)
-                                loadingState.postValue(LoadingState.LoadingFailed(LOADING_EMPTY))
-                            else {
-                                if (isRefreshing)
-                                    dataList.postValue(emptyList())
-                                footerState.postValue(FooterState.LoadingEnd(LOADING_END))
+                            ensureActive()
+                            if (generation != fetchGeneration) return@collect
+                            lastItem = rows.last().id
+                            page = requestedPage + 1
+                            val seen = HashSet<Pair<String, String>>()
+                            dataList.value = (previous + additions).filter { row ->
+                                row.id.isNullOrBlank() || seen.add(row.entityType to row.id)
                             }
+                            if (initial) loadingState.value = LoadingState.LoadingDone
+                            else footerState.value = FooterState.LoadingDone
+                        } else if (rows?.isEmpty() == true) {
+                            isEnd = true
+                            if (initial) loadingState.value = LoadingState.LoadingFailed(LOADING_EMPTY)
+                            else {
+                                if (refreshing) dataList.value = emptyList()
+                                footerState.value = FooterState.LoadingEnd(LOADING_END)
+                            }
+                        } else {
+                            if (initial) loadingState.value = LoadingState.LoadingFailed(LOADING_FAILED)
+                            else footerState.value = FooterState.LoadingError(LOADING_FAILED)
                         }
-                    } else {
-                        isEnd = true
-                        if (listSize <= 0)
-                            loadingState.postValue(LoadingState.LoadingFailed(LOADING_FAILED))
-                        else
-                            footerState.postValue(FooterState.LoadingError(LOADING_FAILED))
-                        result.exceptionOrNull()?.printStackTrace()
                     }
+            } finally {
+                if (generation == fetchGeneration) {
                     isRefreshing = false
                     isLoadMore = false
                 }
+            }
         }
     }
 
     private val defaultUrl = url
-    var sort: TopicSort = TopicSort.DEFAULT
+    var sort: TopicSort = if (TopicReadingSelection.isDiscussion(title)) initialSort else TopicSort.DEFAULT
         private set
+    init {
+        // 初始化先于 Fragment 的首个 Loading 事件；不在首次进入时再发一次排序请求。
+        url = TopicSortUrl.forSort(defaultUrl, sort)
+    }
     private var fetchJob: Job? = null
 
     fun applySort(nextSort: TopicSort) {
@@ -171,6 +131,7 @@ class TopicContentViewModel @AssistedInject constructor(
 
         sort = nextSort
         url = TopicSortUrl.forSort(defaultUrl, nextSort)
+        ++fetchGeneration
         fetchJob?.cancel()
         dataList.value = emptyList()
         listSize = 0
@@ -179,7 +140,7 @@ class TopicContentViewModel @AssistedInject constructor(
         isEnd = false
         isRefreshing = false
         isLoadMore = false
-        loadingState.value = LoadingState.Loading
+        if (!isInit) loadingState.value = LoadingState.Loading
     }
 
 

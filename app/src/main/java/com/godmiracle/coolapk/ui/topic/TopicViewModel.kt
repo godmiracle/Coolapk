@@ -13,6 +13,7 @@ import com.godmiracle.coolapk.logic.repository.LocalFollowRepo
 import com.godmiracle.coolapk.logic.repository.NetworkRepo
 import com.godmiracle.coolapk.ui.base.BaseAppViewModel
 import com.godmiracle.coolapk.util.Event
+import com.godmiracle.coolapk.util.PrefManager
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -45,7 +46,9 @@ class TopicViewModel @AssistedInject constructor(
     var subtitle: String? = null
     var avatar: String? = null
     var topicData: HomeFeedResponse.Data? = null
-    var discussionSort: TopicSort = TopicSort.DEFAULT
+    var discussionSort: TopicSort = TopicSort.fromPreference(
+        if (type == "product") PrefManager.defaultProductSort else PrefManager.defaultTopicSort
+    )
 
     var isAInit: Boolean = true
     var isFollow: Boolean = false
@@ -115,14 +118,11 @@ class TopicViewModel @AssistedInject constructor(
             topicList = ArrayList()
             topicList?.addAll(it)
         }
-        run breaking@{
-            tabList?.forEachIndexed { index, tab ->
-                if (selectedTab == tab.pageName) {
-                    tabSelected = index
-                    return@breaking
-                }
-            }
-        }
+        val originalIndex = tabList?.indexOfFirst { it.pageName == selectedTab }
+        // 优先真实的最新发布/热度栏目；只有真实讨论栏才使用现有手动排序。
+        tabSelected = TopicReadingSelection.selectedIndex(
+            topicList?.map { it.title }.orEmpty(), originalIndex, discussionSort
+        )
     }
 
     fun toggleFollow() {

@@ -14,7 +14,7 @@ class FeedFixAdapter(
 ) :
     RecyclerView.Adapter<FeedFixAdapter.ViewHolder>() {
 
-    private var listType: String = "lastupdate_desc"
+    private var listType: String = FeedReplySort.LATEST.listType
 
     fun setListType(listType: String) {
         this.listType = listType
