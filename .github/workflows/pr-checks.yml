@@ -45,18 +45,20 @@ jobs:
           <resources><string name="app_name">绿友（离线验收）</string></resources>
           RESOURCES
           python3 - <<'PY'
+          import os
           from pathlib import Path
           p = Path('app/build.gradle.kts')
           s = p.read_text()
           assert s.count('applicationIdSuffix = ".debug"') == 1
-          p.write_text(s.replace('applicationIdSuffix = ".debug"', 'applicationIdSuffix = ".readingqa"'))
+          suffix = ".readingqa" + os.environ["GITHUB_RUN_ID"]
+          p.write_text(s.replace('applicationIdSuffix = ".debug"', 'applicationIdSuffix = "' + suffix + '"'))
           PY
           bash gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
           apk="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
           testapk="$(find app/build/outputs/apk/androidTest/debug -name '*.apk' -print -quit)"
           test -n "$apk" && test -n "$testapk"
           analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
-          test "$("$analyzer" manifest application-id "$apk")" = "com.godmiracle.coolapk.readingqa"
+          test "$("$analyzer" manifest application-id "$apk")" = "com.godmiracle.coolapk.readingqa$GITHUB_RUN_ID"
           if "$analyzer" manifest permissions "$apk" | grep -q 'android.permission.INTERNET'; then
             echo 'Offline QA APK unexpectedly has Internet permission'; exit 1
           fi
