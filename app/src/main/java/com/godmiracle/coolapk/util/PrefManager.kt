@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import androidx.appcompat.app.AppCompatDelegate
 import com.godmiracle.coolapk.MyApplication.Companion.context
 import com.godmiracle.coolapk.constant.Constants
+import com.godmiracle.coolapk.ui.feed.FeedReplySort
+import com.godmiracle.coolapk.ui.topic.TopicSort
 
 object PrefManager {
 
@@ -22,6 +24,22 @@ object PrefManager {
     init {
         CredentialPreferencesMigration.migrate(pref, credentialPref)
     }
+
+    // 只读浏览偏好存入普通 settings，不影响账号或其他配置。
+    private fun readSort(key: String): String? =
+        runCatching { pref.getString(key, null) }.getOrNull()
+
+    var defaultReplySort: String
+        get() = FeedReplySort.fromPreference(readSort("default_reply_sort")).name
+        set(value) = pref.edit().putString("default_reply_sort", FeedReplySort.fromPreference(value).name).apply()
+
+    var defaultTopicSort: String
+        get() = TopicSort.fromPreference(readSort("default_topic_sort")).name
+        set(value) = pref.edit().putString("default_topic_sort", TopicSort.fromPreference(value).name).apply()
+
+    var defaultProductSort: String
+        get() = TopicSort.fromPreference(readSort("default_product_sort")).name
+        set(value) = pref.edit().putString("default_product_sort", TopicSort.fromPreference(value).name).apply()
 
     var darkTheme: Int
         get() = pref.getInt(PREF_DARK_THEME, AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)

@@ -1,4 +1,9 @@
 <resources>
+    <string name="reading_preferences">阅读偏好</string>
+    <string name="default_reply_sort">帖子回复默认排序</string>
+    <string name="default_topic_sort">话题默认排序</string>
+    <string name="default_product_sort">数码默认排序</string>
+
     <string name="app_name">绿友</string>
     <string name="tab_home">首页</string>
     <string name="tab_discover">发现</string>

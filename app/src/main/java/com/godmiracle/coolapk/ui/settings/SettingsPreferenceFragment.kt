@@ -73,6 +73,9 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         override fun getString(key: String?, defValue: String?): String {
             return when (key) {
                 "darkTheme" -> PrefManager.darkTheme.toString()
+                "defaultReplySort" -> PrefManager.defaultReplySort
+                "defaultTopicSort" -> PrefManager.defaultTopicSort
+                "defaultProductSort" -> PrefManager.defaultProductSort
                 "themeColor" -> PrefManager.themeColor
                 else -> throw IllegalArgumentException("Invalid key: $key")
             }
@@ -81,6 +84,9 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         override fun putString(key: String?, value: String?) {
             when (key) {
                 "darkTheme" -> PrefManager.darkTheme = value?.toInt() ?: 0
+                "defaultReplySort" -> PrefManager.defaultReplySort = value.orEmpty()
+                "defaultTopicSort" -> PrefManager.defaultTopicSort = value.orEmpty()
+                "defaultProductSort" -> PrefManager.defaultProductSort = value.orEmpty()
                 "themeColor" -> PrefManager.themeColor = value ?: "MATERIAL_DEFAULT"
                 else -> throw IllegalArgumentException("Invalid key: $key")
             }

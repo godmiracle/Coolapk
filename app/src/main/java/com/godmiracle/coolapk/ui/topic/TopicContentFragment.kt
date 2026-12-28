@@ -20,16 +20,18 @@ class TopicContentFragment : BaseAppFragment<TopicContentViewModel>(),
             viewModelAssistedFactory,
             arguments?.getString("url").orEmpty(),
             arguments?.getString("title").orEmpty(),
+            TopicSort.fromPreference(arguments?.getString("initialSort")),
         )
     }
 
     companion object {
         @JvmStatic
-        fun newInstance(url: String, title: String) =
+        fun newInstance(url: String, title: String, initialSort: TopicSort) =
             TopicContentFragment().apply {
                 arguments = Bundle().apply {
                     putString("url", url)
                     putString("title", title)
+                    putString("initialSort", initialSort.name)
                 }
             }
     }
@@ -45,18 +47,28 @@ class TopicContentFragment : BaseAppFragment<TopicContentViewModel>(),
     }
 
     override fun onSearch(type: String, value: String, id: String?) {
-        TopicSort.fromLabel(value)?.let(viewModel::applySort)
+        if (type != "sort" || !TopicReadingSelection.isDiscussion(viewModel.title)) return
+        TopicSort.fromLabel(value)?.let {
+            if (viewModel.sort != it) {
+                binding.recyclerView.stopScroll()
+                binding.recyclerView.scrollToPosition(0)
+                viewModel.applySort(it)
+            }
+        }
     }
 
     override fun onResume() {
+        if (TopicReadingSelection.isDiscussion(viewModel.title)) {
+            (parentFragment as? TopicFragment)?.currentDiscussionSort()?.let(viewModel::applySort)
+        }
         super.onResume()
-        if (viewModel.title == "讨论")
+        if (TopicReadingSelection.isDiscussion(viewModel.title))
             (parentFragment as? IOnSearchMenuClickContainer)?.controller = this
     }
 
     override fun onPause() {
         super.onPause()
-        if (viewModel.title == "讨论")
+        if (TopicReadingSelection.isDiscussion(viewModel.title))
             (parentFragment as? IOnSearchMenuClickContainer)?.controller = null
     }
 

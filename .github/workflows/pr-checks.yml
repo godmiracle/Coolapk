@@ -1,0 +1,74 @@
+name: Android PR checks
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-pr-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@v3
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - name: Prepare Android SDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.0" "platforms;android-34"
+      - name: Unit tests and lint
+        run: bash gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug
+      - name: Prepare isolated offline device QA
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          mkdir -p app/src/debug/res/values
+          cat > app/src/debug/AndroidManifest.xml <<'MANIFEST'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:tools="http://schemas.android.com/tools">
+              <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+          </manifest>
+          MANIFEST
+          cat > app/src/debug/res/values/reading_qa.xml <<'RESOURCES'
+          <resources><string name="app_name">绿友（离线验收）</string></resources>
+          RESOURCES
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p = Path('app/build.gradle.kts')
+          s = p.read_text()
+          assert s.count('applicationIdSuffix = ".debug"') == 1
+          suffix = ".readingqa" + os.environ["GITHUB_RUN_ID"]
+          p.write_text(s.replace('applicationIdSuffix = ".debug"', 'applicationIdSuffix = "' + suffix + '"'))
+          PY
+          bash gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          apk="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          testapk="$(find app/build/outputs/apk/androidTest/debug -name '*.apk' -print -quit)"
+          test -n "$apk" && test -n "$testapk"
+          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          test "$("$analyzer" manifest application-id "$apk")" = "com.godmiracle.coolapk.readingqa$GITHUB_RUN_ID"
+          if "$analyzer" manifest permissions "$apk" | grep -q 'android.permission.INTERNET'; then
+            echo 'Offline QA APK unexpectedly has Internet permission'; exit 1
+          fi
+          mkdir -p offline-device-qa
+          cp "$apk" offline-device-qa/reading-qa.apk
+          cp "$testapk" offline-device-qa/reading-qa-test.apk
+      - name: Upload offline device QA only
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-reading-device-qa
+          path: offline-device-qa/
+          retention-days: 1

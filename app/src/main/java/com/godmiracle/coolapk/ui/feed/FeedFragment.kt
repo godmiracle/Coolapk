@@ -434,15 +434,16 @@ class FeedFragment : BaseFragment<FragmentFeedBinding>() {
     inner class RefreshReplyListener : ReplyRefreshListener {
         @SuppressLint("InflateParams")
         override fun onRefreshReply(listType: String) {
-            viewModel.listType = listType
+            val sort = FeedReplySort.fromListType(listType) ?: return
+            if (viewModel.listType == sort.listType) return
+            viewModel.listType = sort.listType
+            viewModel.fromFeedAuthor = sort.authorOnly
             setListType()
             viewModel.firstItem = null
             viewModel.lastItem = null
             binding.recyclerView.stopScroll()
             if (firstVisibleItemPosition > 1)
                 viewModel.isViewReply = true
-            viewModel.fromFeedAuthor = if (listType == "") 1
-            else 0
             viewModel.page = 1
             viewModel.isEnd = false
             viewModel.isRefreshing = true

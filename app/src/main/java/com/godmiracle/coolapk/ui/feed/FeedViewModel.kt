@@ -15,12 +15,15 @@ import com.godmiracle.coolapk.logic.repository.HistoryFavoriteRepo
 import com.godmiracle.coolapk.logic.repository.NetworkRepo
 import com.godmiracle.coolapk.ui.base.BaseAppViewModel
 import com.godmiracle.coolapk.util.Event
+import com.godmiracle.coolapk.util.PrefManager
 import com.google.gson.Gson
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,9 +49,10 @@ class FeedViewModel @AssistedInject constructor(
 
     var isAInit = true
     private var blockStatus = 0
-    var fromFeedAuthor = 0
+    private val initialSort = FeedReplySort.fromPreference(PrefManager.defaultReplySort)
+    var fromFeedAuthor = initialSort.authorOnly
     private var discussMode: Int = 1
-    var listType: String = "lastupdate_desc"
+    var listType: String = initialSort.listType
     var firstItem: String? = null
     var itemCount = 2
     var feedUid: String? = null
@@ -71,82 +75,79 @@ class FeedViewModel @AssistedInject constructor(
     private val feedTopReplyList = ArrayList<TotalReplyResponse.Data>()
 
     val feedReplyData = MutableLiveData<List<TotalReplyResponse.Data>>()
-    fun fetchFeedReply() {
-        viewModelScope.launch(Dispatchers.IO) {
-            networkRepo.getFeedContentReply(
-                id, listType, page, firstItem, lastItem, discussMode,
-                feedType.toString(), blockStatus, fromFeedAuthor
-            )
-                .onStart {
-                    if (isLoadMore)
-                        footerState.postValue(FooterState.Loading)
-                }
-                .collect { result ->
-                    val feedReplyList = feedReplyData.value?.toMutableList() ?: ArrayList()
-                    val data = result.getOrNull()
-                    if (data != null) {
-                        if (data.message != null) {
-                            footerState.postValue(FooterState.LoadingError(data.message))
-                            return@collect
-                        } else if (!data.data.isNullOrEmpty()) {
-                            if (firstItem == null)
-                                firstItem = data.data.first().id
-                            lastItem = data.data.last().id
-                            if (isRefreshing) {
-                                feedReplyList.clear()
-                                if (listType == "lastupdate_desc" && feedTopReplyList.isNotEmpty())
-                                    feedReplyList.addAll(feedTopReplyList)
-                            }
-                            if (isRefreshing || isLoadMore) {
-                                data.data.forEach { reply ->
-                                    if (reply.entityType == "feed_reply") {
-                                        if (listType == "lastupdate_desc"
-                                            && reply.id in listOf(topReplyId, replyMeId)
-                                        )
-                                            return@forEach
-                                        if (!blackListRepo.checkUid(reply.uid)) {
-                                            // reply tag
-                                            val unameTag =
-                                                when (reply.uid) {
-                                                    feedUid -> " [楼主]"
-                                                    else -> ""
-                                                }
-                                            reply.username = "${reply.username}$unameTag"
+    private var replyJob: Job? = null
+    private var replyGeneration = 0L
 
-                                            if (!reply.replyRows.isNullOrEmpty()) {
-                                                reply.replyRows = reply.replyRows?.filter {
-                                                    !blackListRepo.checkUid(it.uid)
-                                                }?.map {
-                                                    it.copy(
-                                                        message = generateMess(
-                                                            it,
-                                                            feedUid,
-                                                            reply.uid
-                                                        )
-                                                    )
-                                                }?.toMutableList()
-                                            }
-                                            feedReplyList.add(reply)
-                                        }
-                                    }
+    fun fetchFeedReply() {
+        // 选择、分页游标和结果提交都在主线程串行；耗时过滤在 IO。
+        val generation = ++replyGeneration
+        replyJob?.cancel()
+        val requestedSort = listType
+        val refreshing = isRefreshing
+        val loadingMore = isLoadMore
+        val requestedPage = page
+        val requestFirst = firstItem
+        val requestLast = lastItem
+        val requestAuthor = fromFeedAuthor
+        val previous = if (refreshing) emptyList() else feedReplyData.value.orEmpty()
+        val pinned = if (refreshing && requestedSort == "lastupdate_desc") feedTopReplyList.toList() else emptyList()
+        val excluded = if (requestedSort == "lastupdate_desc") setOf(topReplyId, replyMeId) else emptySet()
+        val author = feedUid
+        replyJob = viewModelScope.launch {
+            try {
+                if (loadingMore) footerState.value = FooterState.Loading
+                networkRepo.getFeedContentReply(
+                    id, requestedSort, requestedPage, requestFirst, requestLast, discussMode,
+                    feedType.toString(), blockStatus, requestAuthor
+                ).collect { result ->
+                    if (generation != replyGeneration) return@collect
+                    val data = result.getOrNull()
+                    val rows = data?.data
+                    if (data == null) {
+                        footerState.value = FooterState.LoadingError(LOADING_FAILED)
+                    } else if (data.message != null) {
+                        footerState.value = FooterState.LoadingError(data.message)
+                    } else if (!rows.isNullOrEmpty()) {
+                        val additions = withContext(Dispatchers.IO) {
+                            if (!refreshing && !loadingMore) emptyList()
+                            else rows.filter { reply ->
+                                reply.entityType == "feed_reply" && reply.id !in excluded &&
+                                    !blackListRepo.checkUid(reply.uid)
+                            }.map { reply ->
+                                val unameTag = if (reply.uid == author) " [楼主]" else ""
+                                reply.username = "${reply.username}$unameTag"
+                                if (!reply.replyRows.isNullOrEmpty()) {
+                                    reply.replyRows = reply.replyRows?.filter {
+                                        !blackListRepo.checkUid(it.uid)
+                                    }?.map {
+                                        it.copy(message = generateMess(it, author, reply.uid))
+                                    }?.toMutableList()
                                 }
+                                reply
                             }
-                            page++
-                            feedReplyData.postValue(feedReplyList)
-                            footerState.postValue(FooterState.LoadingDone)
-                        } else if (data.data?.isEmpty() == true) {
-                            isEnd = true
-                            if (isRefreshing)
-                                feedReplyData.postValue(emptyList())
-                            footerState.postValue(FooterState.LoadingEnd(LOADING_END))
                         }
+                        ensureActive()
+                        if (generation != replyGeneration) return@collect
+                        if (firstItem == null) firstItem = rows.first().id
+                        lastItem = rows.last().id
+                        page = requestedPage + 1
+                        feedReplyData.value = (previous + pinned + additions).distinctBy { it.id }
+                        footerState.value = FooterState.LoadingDone
+                    } else if (rows?.isEmpty() == true) {
+                        isEnd = true
+                        if (refreshing) feedReplyData.value = emptyList()
+                        footerState.value = FooterState.LoadingEnd(LOADING_END)
                     } else {
-                        footerState.postValue(FooterState.LoadingError(LOADING_FAILED))
-                        result.exceptionOrNull()?.printStackTrace()
+                        footerState.value = FooterState.LoadingError(LOADING_FAILED)
                     }
+                }
+            } finally {
+                // 旧请求取消/失败不会把新请求的加载状态清零。
+                if (generation == replyGeneration) {
                     isRefreshing = false
                     isLoadMore = false
                 }
+            }
         }
     }
 
